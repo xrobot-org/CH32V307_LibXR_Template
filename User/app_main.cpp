@@ -8,15 +8,15 @@
 #include "ch32_usb.hpp"
 #include "ch32_usb_dev.hpp"
 #include "ch32v30x_gpio.h"
-#include "hid_keyboard.hpp"
 #include "libxr.hpp"
 #include "semaphore.hpp"
 #include "thread.hpp"
 
-static uint8_t ep0_buffer[64];
-static uint8_t ep1_buffer[256], ep2_buffer[256];
-static uint8_t ep0_buffer_hs[64];
-static uint8_t ep1_buffer_tx_hs[1024], ep2_buffer_rx_hs[1024], ep3_buffer_tx_hs[1024];
+alignas(4) static uint8_t ep0_buffer[64];
+alignas(4) static uint8_t ep1_buffer[128], ep2_buffer[128];
+alignas(4) static uint8_t ep0_buffer_hs[64];
+alignas(4) static uint8_t ep1_buffer_tx_hs[1024], ep2_buffer_tx_hs[1024],
+    ep3_buffer_rx_hs[1024];
 
 extern "C" void app_main()
 {
@@ -93,11 +93,17 @@ extern "C" void app_main()
   LibXR::USB::CDCUart cdc1(EPNumber::EP1, EPNumber::EP1, EPNumber::EP2);
 
   LibXR::CH32USBOtgFS usb_dev(
-      /* EP */
+      /* RX EP */
       {
-          {ep0_buffer},
-          {ep1_buffer},
-          {ep2_buffer},
+          {ep0_buffer, 64},
+          {ep1_buffer, 64},
+          {nullptr, 0},
+      },
+      /* TX EP */
+      {
+          {ep0_buffer, 64},
+          {ep1_buffer + 64, 64},
+          {ep2_buffer, sizeof(ep2_buffer)},
       },
       /* packet size */
       LibXR::USB::DeviceDescriptor::PacketSize0::SIZE_64,
@@ -109,16 +115,21 @@ extern "C" void app_main()
       {{&cdc1}}, {reinterpret_cast<void*>(0x1FFFF7E8), 12});
 
   usb_dev.Init(false);
-
   usb_dev.Start(false);
 
   LibXR::CH32USBOtgHS usb_dev_hs(
-      /* EP */
+      /* RX EP */
       {
-          {ep0_buffer_hs},
-          {ep1_buffer_tx_hs, true},
-          {ep2_buffer_rx_hs, true},
-          {ep3_buffer_tx_hs, false},
+          {ep0_buffer_hs, 64},
+          {nullptr, 0},
+          {nullptr, 0},
+          {ep3_buffer_rx_hs, sizeof(ep3_buffer_rx_hs)},
+      },
+      /* TX EP */
+      {
+          {ep0_buffer_hs, 64},
+          {ep1_buffer_tx_hs, sizeof(ep1_buffer_tx_hs)},
+          {ep2_buffer_tx_hs, sizeof(ep2_buffer_tx_hs)},
       },
       /* vid pid bcd */
       0x1209, 0x0001, 0x0100,
@@ -128,14 +139,13 @@ extern "C" void app_main()
       {{&cdc}}, {reinterpret_cast<void*>(0x1FFFF7E8), 12});
 
   usb_dev_hs.Init(false);
-
   usb_dev_hs.Start(false);
 
   // Initialize RamFS and Terminal
   LibXR::RamFS ramfs;
 
-  LibXR::STDIO::read_ = cdc.read_port_;
-  LibXR::STDIO::write_ = cdc.write_port_;
+  LibXR::STDIO::read_ = cdc.Read.Port();
+  LibXR::STDIO::write_ = cdc.Write.Port();
 
   LibXR::Terminal<> terminal(ramfs);
 
